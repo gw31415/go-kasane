@@ -81,6 +81,11 @@ for _, r := range snap.Results {
   入れ替えは `Source.Replace`(`ReplaceLive` か `ReplaceAtomic`)です。
 - Migemo を使うときは `Expander: kasane.Migemo` と、compact 辞書のパスを
   `Dictionary` に渡します。辞書は同梱していません。
+- 本文の漢字に読みを付けるときは、Lindera の IPADIC 辞書
+  ([lindera の Release](https://github.com/lindera/lindera/releases) の
+  `lindera-ipadic-*.zip` を展開したディレクトリ)を `ReadingDictionary` に
+  渡します。`kensa` で「検索」、`atukai` で「扱い」全体のように、読みの
+  どの途中までの入力でも語に届き、Migemo 辞書がなくても漢字にマッチします。
 
 `Engine`・`Source`・`Subscription` は複数の goroutine から使えます。
 

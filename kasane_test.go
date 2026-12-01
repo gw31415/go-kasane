@@ -3,6 +3,7 @@ package kasane
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -41,7 +42,7 @@ func search(t *testing.T, e *Engine, q string) *Snapshot {
 }
 
 func TestSearch(t *testing.T) {
-	if v := ABIVersion(); v != 1 {
+	if v := ABIVersion(); v != 2 {
 		t.Fatalf("ABI version %d", v)
 	}
 	e := newEngine(t, Options{})
@@ -133,6 +134,9 @@ func TestErrors(t *testing.T) {
 	if _, err := New(Options{Expander: Migemo, Dictionary: "/nonexistent/dict"}); err == nil {
 		t.Fatal("missing dictionary accepted")
 	}
+	if _, err := New(Options{ReadingDictionary: "/nonexistent/ipadic"}); err == nil {
+		t.Fatal("missing reading dictionary accepted")
+	}
 	e := newEngine(t, Options{})
 	sub, err := e.Subscribe()
 	if err != nil {
@@ -150,5 +154,48 @@ func TestErrors(t *testing.T) {
 	e.Close()
 	if _, err := e.SetQuery("x"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed engine: %v", err)
+	}
+}
+
+// With an IPADIC directory ($GODA_KASANE_IPADIC), every prefix of a word's
+// romaji reaches the word, and the highlight covers it whole.
+func TestReadings(t *testing.T) {
+	dict := os.Getenv("GODA_KASANE_IPADIC")
+	if dict == "" {
+		t.Skip("GODA_KASANE_IPADIC is not set")
+	}
+	e := newEngine(t, Options{ReadingDictionary: dict})
+	src, err := e.Source("lines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	lines := []string{"漢字の検索と日本語の歴史", "扱い", "保存"}
+	var items []Item
+	for i, line := range lines {
+		items = append(items, Item{Key: strconv.Itoa(i), Fields: []Field{Text("text", line)}})
+	}
+	if _, err := src.Upsert(items...); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ query, key, want string }{
+		{"kensa", "0", "検索"},
+		{"niho", "0", "日本語"},
+		{"kan", "0", "漢字"},
+		{"atukai", "1", "扱い"},
+		{"ho", "2", "保存"},
+		{"hozo", "2", "保存"},
+	} {
+		s := search(t, e, c.query)
+		i := slices.IndexFunc(s.Results, func(r Result) bool { return r.Key == c.key })
+		if i < 0 {
+			t.Errorf("%s: no %s in %v", c.query, c.key, keys(s))
+			continue
+		}
+		line, _ := strconv.Atoi(c.key)
+		h := s.Results[i].Highlights
+		if len(h) != 1 || lines[line][h[0].Start:h[0].End] != c.want {
+			t.Errorf("%s: highlights %+v, want %s", c.query, h, c.want)
+		}
 	}
 }

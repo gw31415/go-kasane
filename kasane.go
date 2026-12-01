@@ -92,6 +92,12 @@ type Options struct {
 	Dictionary string
 	// MinMigemoTermChars: shorter terms skip the dictionary (0: 3).
 	MinMigemoTermChars int
+	// ReadingDictionary turns on kana readings of the items' kanji: the
+	// directory of an unpacked lindera-ipadic-*.zip release of Lindera
+	// (https://github.com/lindera/lindera/releases). A kana or romaji query
+	// then reaches a word by any prefix of its reading ("kensa" reaches 検索)
+	// and highlights it whole (扱い for "atukai"), with or without Migemo.
+	ReadingDictionary string
 	// WorkerCount is the number of search threads (0: one per CPU).
 	WorkerCount int
 	// ResultLimit is the number of ranked results a snapshot holds (0: 50).
@@ -128,6 +134,12 @@ func (o *Options) apply(p *C.KasaneOptions) error {
 		}
 	default:
 		return errors.New("kasane: unknown expander")
+	}
+	if o.ReadingDictionary != "" {
+		d, dn := cstr(o.ReadingDictionary)
+		if err := step(C.kasane_options_use_readings(p, d, dn, &cerr)); err != nil {
+			return err
+		}
 	}
 	if o.WorkerCount > 0 {
 		if err := step(C.kasane_options_set_worker_count(p, C.uint32_t(o.WorkerCount), &cerr)); err != nil {
