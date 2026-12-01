@@ -1,5 +1,16 @@
 # goda-kasane
 
+> [!IMPORTANT]
+> このパッケージは [gw31415/kasane](https://github.com/gw31415/kasane) の
+> [`go/`](https://github.com/gw31415/kasane/tree/main/go) に移りました。
+> API は同じで、import パスだけが変わります。
+>
+> ```go
+> import kasane "github.com/gw31415/kasane/go"
+> ```
+>
+> このリポジトリは今後更新しません。
+
 [kasane](https://github.com/gw31415/kasane)(Migemo とローマ字読みに対応した
 Rust の日本語 fuzzy 検索エンジン)を Go から呼ぶためのパッケージです。
 [goda.vim](https://github.com/Shougo/goda.vim) のプラグインのように、Go で
