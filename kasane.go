@@ -85,6 +85,49 @@ const (
 	Migemo
 )
 
+// RomajiOp says how a RomajiRule edits the table (RomajiTableBuilder of
+// kasane).
+type RomajiOp int
+
+const (
+	// RomajiAdd: Key also gives Kana, besides what it gave.
+	RomajiAdd RomajiOp = iota
+	// RomajiReplace: Key gives Kana only.
+	RomajiReplace
+	// RomajiRemove: Key gives nothing (Kana is not used).
+	RomajiRemove
+)
+
+// RomajiRule is an edit of the romaji table: Kana are the readings of Key.
+type RomajiRule struct {
+	Op   RomajiOp
+	Key  string
+	Kana []string
+}
+
+func (r RomajiRule) apply(p *C.KasaneOptions, step func(C.int32_t) error, cerr **C.char) error {
+	k, kn := cstr(r.Key)
+	rule := func(op RomajiOp, kana string) error {
+		v, vn := cstr(kana)
+		return step(C.kasane_options_romaji_rule(p, C.int32_t(op), k, kn, v, vn, cerr))
+	}
+	if r.Op == RomajiRemove {
+		return rule(RomajiRemove, "")
+	}
+	if len(r.Kana) == 0 {
+		return errors.New("kasane: romaji rule " + r.Key + " has no kana")
+	}
+	if err := rule(r.Op, r.Kana[0]); err != nil {
+		return err
+	}
+	for _, kana := range r.Kana[1:] {
+		if err := rule(RomajiAdd, kana); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Options configure a new Engine. The zero value is a usable default.
 type Options struct {
 	Expander Expander
@@ -98,6 +141,11 @@ type Options struct {
 	// then reaches a word by any prefix of its reading ("kensa" reaches 検索)
 	// and highlights it whole (扱い for "atukai"), with or without Migemo.
 	ReadingDictionary string
+	// RomajiRules edit, in order, the table that reads romaji as kana
+	// (RomanKana and Migemo), which starts as the standard one. An input
+	// method's own table, as skkeleton's, is a RomajiReplace for each rule:
+	// {Op: RomajiReplace, Key: "ca", Kana: []string{"か"}}.
+	RomajiRules []RomajiRule
 	// WorkerCount is the number of search threads (0: one per CPU).
 	WorkerCount int
 	// ResultLimit is the number of ranked results a snapshot holds (0: 50).
@@ -134,6 +182,11 @@ func (o *Options) apply(p *C.KasaneOptions) error {
 		}
 	default:
 		return errors.New("kasane: unknown expander")
+	}
+	for _, rule := range o.RomajiRules {
+		if err := rule.apply(p, step, &cerr); err != nil {
+			return err
+		}
 	}
 	if o.ReadingDictionary != "" {
 		d, dn := cstr(o.ReadingDictionary)

@@ -199,3 +199,33 @@ func TestReadings(t *testing.T) {
 		}
 	}
 }
+
+func TestRomajiRules(t *testing.T) {
+	e, err := New(Options{RomajiRules: []RomajiRule{{Op: RomajiReplace, Key: "ca", Kana: []string{"か"}}, {Op: RomajiAdd, Key: "cna", Kana: []string{"きゃ"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	src, err := e.Source("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.Replace(ReplaceAtomic, []Item{{Key: "0", Fields: []Field{Text("text", "かきゃく")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetState(SourceReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"cacnaku", "kakyaku"} {
+		snap, err := e.Search(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Results) != 1 {
+			t.Fatalf("%s: %d results", q, len(snap.Results))
+		}
+	}
+	if _, err := New(Options{RomajiRules: []RomajiRule{{Op: RomajiReplace, Key: "", Kana: []string{"か"}}}}); err == nil {
+		t.Fatal("an empty key must fail")
+	}
+}
