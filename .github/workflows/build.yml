@@ -1,0 +1,139 @@
+# Builds libkasane_ffi.a of gw31415/kasane for each platform, tests this Go
+# package against it, and commits the libraries, the header and KASANE_REF.
+#
+# Runs when KASANE_REF changes on main, or by hand: "Run workflow" with a
+# kasane branch, tag or commit (empty: the commit in KASANE_REF).
+name: Build kasane
+
+on:
+  push:
+    branches: [main]
+    paths: [KASANE_REF, .github/workflows/build.yml]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: kasane branch, tag or commit (empty = KASANE_REF)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-kasane
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: sha
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          ref="${REF:-$(cat KASANE_REF)}"
+          git init -q kasane-src
+          git -C kasane-src fetch -q --depth 1 https://github.com/gw31415/kasane "$ref"
+          echo "sha=$(git -C kasane-src rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, dir: linux_amd64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, dir: linux_arm64 }
+          - { runner: macos-14, target: aarch64-apple-darwin, dir: darwin_arm64 }
+    runs-on: ${{ matrix.runner }}
+    env:
+      SHA: ${{ needs.resolve.outputs.sha }}
+      TARGET: ${{ matrix.target }}
+      DIR: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out kasane
+        run: |
+          git init -q kasane-src
+          git -C kasane-src fetch -q --depth 1 https://github.com/gw31415/kasane "$SHA"
+          git -C kasane-src checkout -q FETCH_HEAD
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools
+          rustup default stable
+          rustup target add "$TARGET"
+      - name: Build
+        working-directory: kasane-src
+        run: >
+          cargo rustc -p kasane-ffi --release --locked --target "$TARGET"
+          --crate-type staticlib -- --print native-static-libs
+      - name: Strip
+        run: |
+          # Go refuses an archive with LLVM bitcode (cgo LDFLAGS check), and
+          # the prebuilt compiler_builtins objects carry it; debug info only
+          # makes the committed file bigger.
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          objcopy="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy"
+          lib="lib/$DIR/libkasane_ffi.a"
+          mkdir -p "lib/$DIR"
+          cp "kasane-src/target/$TARGET/release/libkasane_ffi.a" "$lib"
+          case "$TARGET" in
+            *apple*) "$objcopy" --strip-debug --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline "$lib"
+                     ranlib "$lib" ;;
+            *)       "$objcopy" --strip-debug --remove-section=.llvmbc --remove-section=.llvmcmd "$lib" ;;
+          esac
+          cp kasane-src/crates/ffi/include/kasane.h include/kasane.h
+          ls -l "$lib"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.dir }}
+          path: lib/${{ matrix.dir }}/libkasane_ffi.a
+          if-no-files-found: error
+
+  commit:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Commit
+        run: |
+          for dir in artifacts/*/; do
+            name="$(basename "$dir")"
+            mkdir -p "lib/$name"
+            cp "$dir/libkasane_ffi.a" "lib/$name/libkasane_ffi.a"
+          done
+          rm -rf artifacts
+          git init -q kasane-src
+          git -C kasane-src fetch -q --depth 1 https://github.com/gw31415/kasane "$SHA"
+          git -C kasane-src checkout -q FETCH_HEAD
+          cp kasane-src/crates/ffi/include/kasane.h include/kasane.h
+          cp kasane-src/THIRD_PARTY_LICENSES.md THIRD_PARTY_LICENSES.md
+          rm -rf kasane-src
+          echo "$SHA" > KASANE_REF
+          git add lib include KASANE_REF THIRD_PARTY_LICENSES.md
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Update kasane to ${SHA:0:12}"
+          git push origin HEAD:main
