@@ -278,24 +278,40 @@ func (e *Engine) use(f func(*C.KasaneEngine) error) error {
 	return f(e.ptr)
 }
 
+// QueryFlags are per-query options of [Engine.SetQueryWith] and
+// [Engine.SearchWith], combined with |.
+type QueryFlags uint32
+
+const (
+	// SingleTerm keeps spaces in the term instead of splitting AND terms.
+	SingleTerm QueryFlags = C.KASANE_QUERY_SINGLE_TERM
+	// AllOccurrences highlights every non-overlapping occurrence of each
+	// term in the text its best match is in, like the g flag of a regular
+	// expression ("kensa" in 検索と検索 highlights both), instead of the best
+	// match only. It costs more and changes no result or rank, so a filter
+	// that only lists results can leave it off.
+	AllOccurrences QueryFlags = C.KASANE_QUERY_ALL_OCCURRENCES
+)
+
 // SetQuery sets the query (whitespace separates AND terms) and returns its
 // query revision once its first snapshot is published. The search goes on
 // in the background; follow it with a Subscription or [Engine.Latest].
 func (e *Engine) SetQuery(query string) (uint64, error) {
-	return e.setQuery(query, false)
+	return e.SetQueryWith(query, 0)
 }
 
 // SetSingleTerm is SetQuery for one term that may contain spaces.
 func (e *Engine) SetSingleTerm(query string) (uint64, error) {
-	return e.setQuery(query, true)
+	return e.SetQueryWith(query, SingleTerm)
 }
 
-func (e *Engine) setQuery(query string, single bool) (uint64, error) {
+// SetQueryWith is SetQuery with per-query FLAGS.
+func (e *Engine) SetQueryWith(query string, flags QueryFlags) (uint64, error) {
 	var rev C.uint64_t
 	err := e.use(func(p *C.KasaneEngine) error {
 		q, qn := cstr(query)
 		var cerr *C.char
-		code := C.kasane_engine_set_query(p, q, qn, C.bool(single), &rev, &cerr)
+		code := C.kasane_engine_set_query(p, q, qn, C.uint32_t(flags), &rev, &cerr)
 		if code == cSuperseded {
 			return ErrSuperseded
 		}
@@ -334,12 +350,17 @@ func (e *Engine) Latest() (*Snapshot, error) {
 // ErrSuperseded when another query was set meanwhile, and the error of CTX
 // when CTX ends first (the search itself goes on until superseded).
 func (e *Engine) Search(ctx context.Context, query string) (*Snapshot, error) {
+	return e.SearchWith(ctx, query, 0)
+}
+
+// SearchWith is Search with per-query FLAGS.
+func (e *Engine) SearchWith(ctx context.Context, query string, flags QueryFlags) (*Snapshot, error) {
 	sub, err := e.Subscribe()
 	if err != nil {
 		return nil, err
 	}
 	defer sub.Close()
-	rev, err := e.SetQuery(query)
+	rev, err := e.SetQueryWith(query, flags)
 	if err != nil {
 		return nil, err
 	}

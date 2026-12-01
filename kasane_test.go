@@ -229,3 +229,38 @@ func TestRomajiRules(t *testing.T) {
 		t.Fatal("an empty key must fail")
 	}
 }
+
+// AllOccurrences highlights every occurrence of a term in the line, not only
+// the best one.
+func TestAllOccurrences(t *testing.T) {
+	e := newEngine(t, Options{})
+	src, err := e.Source("lines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	line := "かんたんな foo かんたんに bar かんたん"
+	if _, err := src.Upsert(Item{Key: "1", Fields: []Field{Text("text", line)}}); err != nil {
+		t.Fatal(err)
+	}
+	count := func(flags QueryFlags) int {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s, err := e.SearchWith(ctx, "kantan", flags)
+		if err != nil || len(s.Results) != 1 {
+			t.Fatalf("kantan: %v %+v", err, s)
+		}
+		for _, h := range s.Results[0].Highlights {
+			if line[h.Start:h.End] != "かんたん" {
+				t.Fatalf("highlight %q", line[h.Start:h.End])
+			}
+		}
+		return len(s.Results[0].Highlights)
+	}
+	if n := count(0); n != 1 {
+		t.Errorf("without AllOccurrences: %d highlights", n)
+	}
+	if n := count(AllOccurrences); n != 3 {
+		t.Errorf("with AllOccurrences: %d highlights", n)
+	}
+}
